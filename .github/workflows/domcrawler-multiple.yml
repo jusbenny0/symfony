@@ -1,0 +1,79 @@
+name: DomCrawler and BrowserKit
+
+on:
+  push:
+    branches:
+      - ci/domcrawler-multiple-tests-only
+      - ci/domcrawler-multiple-with-fix
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-24.04
+    container: php:${{ matrix.php }}-cli
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.2'
+            phpunit: '^11.5'
+          - php: '8.6'
+            phpunit: '^13.1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install system tools
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl git unzip
+      - name: Check out the fork commit
+        run: |
+          git init -q
+          git remote add origin https://github.com/jusbenny0/symfony.git
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git sparse-checkout set src/Symfony/Component/DomCrawler src/Symfony/Component/BrowserKit
+          git checkout --detach FETCH_HEAD
+      - name: Install component test dependencies
+        env:
+          PHPUNIT_VERSION: ${{ matrix.phpunit }}
+          COMPOSER_ALLOW_SUPERUSER: '1'
+        run: |
+          php --version
+          composer_url=https://getcomposer.org/download/latest-stable/composer.phar
+          curl --fail --silent --show-error --location "$composer_url" --output /tmp/composer.phar
+          checksum=$(curl --fail --silent --show-error --location "$composer_url.sha256sum" | cut -d ' ' -f 1)
+          printf '%s  %s\n' "$checksum" /tmp/composer.phar | sha256sum --check
+          cat > composer.ci.json <<'JSON'
+          {
+              "require": {
+                  "masterminds/html5": "^2.6",
+                  "phpunit/phpunit": "PHPUNIT_VERSION",
+                  "symfony/css-selector": "^7.4",
+                  "symfony/deprecation-contracts": "^3",
+                  "symfony/http-client": "^7.4.24",
+                  "symfony/http-foundation": "^7.4",
+                  "symfony/mime": "^7.4",
+                  "symfony/polyfill-ctype": "^1.8",
+                  "symfony/polyfill-mbstring": "^1.0",
+                  "symfony/process": "^7.4"
+              },
+              "autoload": {
+                  "psr-4": {
+                      "Symfony\\Component\\BrowserKit\\": "src/Symfony/Component/BrowserKit/",
+                      "Symfony\\Component\\DomCrawler\\": "src/Symfony/Component/DomCrawler/"
+                  }
+              }
+          }
+          JSON
+          sed -i "s/PHPUNIT_VERSION/$PHPUNIT_VERSION/" composer.ci.json
+          COMPOSER=composer.ci.json php /tmp/composer.phar update --no-scripts --no-plugins --no-interaction --no-progress --prefer-dist
+      - name: DomCrawler
+        run: vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php src/Symfony/Component/DomCrawler/Tests
+      - name: BrowserKit
+        if: success() || failure()
+        run: vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php src/Symfony/Component/BrowserKit/Tests
