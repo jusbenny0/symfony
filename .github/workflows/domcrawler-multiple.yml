@@ -33,12 +33,14 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl git unzip
       - name: Check out the fork commit
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git init -q
           git remote add origin https://github.com/jusbenny0/symfony.git
           git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
           git sparse-checkout set src/Symfony/Component/DomCrawler src/Symfony/Component/BrowserKit
           git checkout --detach FETCH_HEAD
       - name: Install component test dependencies
+        id: dependencies
         env:
           PHPUNIT_VERSION: ${{ matrix.phpunit }}
           COMPOSER_ALLOW_SUPERUSER: '1'
@@ -75,5 +77,5 @@ jobs:
       - name: DomCrawler
         run: vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php src/Symfony/Component/DomCrawler/Tests
       - name: BrowserKit
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php src/Symfony/Component/BrowserKit/Tests
